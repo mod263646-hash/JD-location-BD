@@ -1,0 +1,72 @@
+name: Build JD Location BD APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project and set app link
+        run: |
+          ZIP=$(ls -t *.zip | head -n 1)
+          unzip -oq "$ZIP" -d work
+          GRADLE=$(find work -path '*/android/settings.gradle' | head -n 1)
+          test -n "$GRADLE" || { echo "android/settings.gradle not found in zip"; exit 1; }
+          ROOT=$(dirname "$(dirname "$GRADLE")")
+          echo "ROOT=$ROOT" >> "$GITHUB_ENV"
+          OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          REPO=${GITHUB_REPOSITORY#*/}
+          if [ "${REPO,,}" = "$OWNER.github.io" ]; then URL="https://$OWNER.github.io/"; else URL="https://$OWNER.github.io/$REPO/"; fi
+          echo "App link: $URL"
+          sed -i "s|<string name=\"app_base_url\">.*</string>|<string name=\"app_base_url\">$URL</string>|" "$ROOT/android/app/src/main/res/values/strings.xml"
+          mkdir site
+          cp "$ROOT"/*.html "$ROOT"/*.js "$ROOT"/*.css "$ROOT"/*.png site/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.6"
+
+      - name: Build debug APK
+        run: cd "$ROOT/android" && gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JD-Location-BD-debug-apk
+          path: ${{ env.ROOT }}/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  website:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+        
